@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Windows.Interop;
 
-namespace CanliCevirici;
+namespace MyLang;
 
 internal static class Program
 {
@@ -19,8 +19,8 @@ internal static class Program
         if (args.Length >= 1 && args[0] == "--selftest")
             return SelfTest.Run(args.Length >= 2 ? args[1] : "selftest.txt");
 
-        using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "CanliCevirici_ShowUi");
-        using var mutex = new Mutex(true, "CanliCevirici_TekKopya", out bool first);
+        using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "MyLang_ShowUi");
+        using var mutex = new Mutex(true, "MyLang_TekKopya", out bool first);
         if (!first)
         {
             showEvent.Set();
@@ -42,7 +42,7 @@ internal static class Program
 
 internal sealed class AppController : IDisposable
 {
-    private const int HK_SELECT = 1, HK_PAUSE = 2, HK_HIDE = 3, HK_ENGINE = 4, HK_FILTER = 5, HK_SNIP = 6, HK_CLEAR_PINS = 7;
+    private const int HK_SELECT = 1, HK_PAUSE = 2, HK_HIDE = 3, HK_ENGINE = 4, HK_FILTER = 5, HK_SNIP = 6, HK_CLEAR_PINS = 7, HK_REGIONS = 8;
 
     private readonly System.Windows.Application _app;
     private readonly EventWaitHandle _showEvent;
@@ -58,12 +58,18 @@ internal sealed class AppController : IDisposable
     private MouseSideButtonHook? _mouseHook;
     private SnipSelectorWindow? _snipSelector;
     private SnipPopupWindow? _snipPopup;
+    private RegionEditorWindow? _regionEditor;
     private CancellationTokenSource? _snipCts;
     private System.Windows.Threading.DispatcherTimer? _autoSwitchTimer;
     private IntPtr _lastFgHwnd;
     private DateTime _lastErrorToast = DateTime.MinValue;
     private bool _selecting;
     private bool _warmedUp;
+
+    public UpdateInfo? LastUpdateInfo { get; private set; }
+    public bool IsCheckingUpdate { get; private set; }
+    public bool IsDownloadingUpdate { get; private set; }
+    public int DownloadPercent { get; private set; }
 
     public AppController(System.Windows.Application app, EventWaitHandle showEvent)
     {
@@ -103,7 +109,7 @@ internal sealed class AppController : IDisposable
             System.Windows.MessageBox.Show(
                 "Windows OCR motoru başlatılamadı.\n\nAyarlar > Saat ve dil > Dil ve bölge > 'Dil ekle' ile " +
                 "English (United States) dilini ekleyip uygulamayı yeniden başlat.",
-                "Canlı Çevirici", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+                "MyLang", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
             Exit();
             return;
         }
@@ -118,6 +124,79 @@ internal sealed class AppController : IDisposable
         StartAutoSwitchTimer();
         ShowSettings();
         UpdateTrayText();
+
+        // Her açılışta arka planda sessiz güncelleme kontrolü.
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(1500);
+            await _app.Dispatcher.InvokeAsync(() => _ = CheckForUpdatesAsync(silent: true));
+        });
+    }
+
+    public async Task CheckForUpdatesAsync(bool silent)
+    {
+        if (IsCheckingUpdate || IsDownloadingUpdate) return;
+        IsCheckingUpdate = true;
+        _settingsWindow?.RefreshUpdateBar();
+        try
+        {
+            var info = await Updater.CheckAsync();
+            LastUpdateInfo = info;
+            if (info.HasUpdate)
+            {
+                Logger.Write($"Yeni sürüm bulundu: {info.LatestVersionText}");
+                if (silent && (_settingsWindow == null || !_settingsWindow.IsVisible))
+                    _tray?.ShowBalloonTip(7000, $"MyLang {info.LatestVersionText} hazır",
+                        "Güncellemek için tepsideki simgeye çift tıklayıp 'İndir ve Güncelle'ye bas.", ToolTipIcon.Info);
+            }
+        }
+        finally
+        {
+            IsCheckingUpdate = false;
+            _settingsWindow?.RefreshUpdateBar();
+        }
+    }
+
+    public async Task InstallUpdateAsync()
+    {
+        var info = LastUpdateInfo;
+        if (info == null || !info.HasUpdate || IsDownloadingUpdate) return;
+
+        if (string.IsNullOrWhiteSpace(info.DownloadUrl))
+        {
+            try { Process.Start(new ProcessStartInfo(info.ReleaseUrl) { UseShellExecute = true }); } catch { }
+            return;
+        }
+
+        IsDownloadingUpdate = true;
+        DownloadPercent = 0;
+        _settingsWindow?.RefreshUpdateBar();
+        try
+        {
+            var progress = new Progress<int>(pct =>
+            {
+                DownloadPercent = pct;
+                _settingsWindow?.RefreshUpdateBar();
+            });
+            string installerPath = await Updater.DownloadInstallerAsync(info, progress, CancellationToken.None);
+            Process.Start(new ProcessStartInfo(installerPath, "/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS")
+            {
+                UseShellExecute = true,
+            });
+            Exit();
+        }
+        catch (Exception ex)
+        {
+            Logger.Write("Güncelleme indirilemedi: " + ex.Message);
+            System.Windows.MessageBox.Show(
+                "Güncelleme indirilirken hata oluştu:\n" + ex.Message,
+                "MyLang Güncelleme", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+        }
+        finally
+        {
+            IsDownloadingUpdate = false;
+            _settingsWindow?.RefreshUpdateBar();
+        }
     }
 
     private void StartAutoSwitchTimer()
@@ -210,6 +289,57 @@ internal sealed class AppController : IDisposable
     }
 
     public void SelectRegionFromUi() => SelectRegion();
+
+    public void ShowRegionEditor()
+    {
+        if (_regionEditor != null)
+        {
+            _regionEditor.Finish();
+            return;
+        }
+        if (_selecting) return;
+
+        _selecting = true;
+        bool wasPaused = _pipeline.Paused;
+        _pipeline.Paused = true;
+        _overlay!.ShowTranslation(null, "");
+        foreach (var p in _pins) p.SetPaused(true);
+
+        bool changed = false;
+        RegionRect? newSub = null;
+        System.Collections.Generic.List<RegionRect>? newPins = null;
+        try
+        {
+            _regionEditor = new RegionEditorWindow(_s.ActiveProfile, _s.Region, _pins.Select(p => p.Region));
+            _regionEditor.ShowDialog();
+            if (_regionEditor.HasChanges)
+            {
+                changed = true;
+                newSub = _regionEditor.SubtitleResult;
+                newPins = _regionEditor.PinnedResults;
+            }
+        }
+        finally
+        {
+            _regionEditor = null;
+            _selecting = false;
+        }
+
+        if (changed && newPins != null)
+        {
+            _s.Region = newSub;
+            _s.GetActiveProfile().PinnedRegions = newPins;
+            _s.Save();
+            RestoreProfilePins();
+            _pipeline.Reset();
+            _overlay.ApplyStyle();
+            _overlay.Toast("Alanlar güncellendi");
+            _settingsWindow?.RefreshView();
+        }
+
+        _pipeline.Paused = wasPaused;
+        foreach (var p in _pins) p.SetPaused(wasPaused);
+    }
 
     public void AddPinnedRegionFromUi()
     {
@@ -546,7 +676,7 @@ internal sealed class AppController : IDisposable
 
     private void RegisterHotkeys()
     {
-        _hotkeyWindow = new HwndSource(new HwndSourceParameters("CanliCeviriciHotkeys") { Width = 0, Height = 0, WindowStyle = 0 });
+        _hotkeyWindow = new HwndSource(new HwndSourceParameters("MyLangHotkeys") { Width = 0, Height = 0, WindowStyle = 0 });
         _hotkeyWindow.AddHook(HotkeyHook);
         uint mods = Native.MOD_CONTROL | Native.MOD_SHIFT | Native.MOD_NOREPEAT;
         var list = new (int id, Keys key, string name)[]
@@ -565,7 +695,22 @@ internal sealed class AppController : IDisposable
             }
         if (failed.Count > 0)
             _tray?.ShowBalloonTip(6000, "Bazı kısayollar alınamadı",
-                string.Join(", ", failed) + " başka bir program tarafından kullanılıyor. Tepsi menüsünü kullanabilirsin.", ToolTipIcon.Warning);
+                string.Join(", ", failed) + " başka bir program tarafından kullanılıyor.", ToolTipIcon.Warning);
+        UpdateRegionsHotkey();
+    }
+
+    public void UpdateRegionsHotkey()
+    {
+        if (_hotkeyWindow == null) return;
+        Native.UnregisterHotKey(_hotkeyWindow.Handle, HK_REGIONS);
+
+        string code = (_s.RegionsOverlayHotkey ?? "").Trim().ToUpperInvariant();
+        Keys? key = code switch { "F8" => Keys.F8, "F9" => Keys.F9, "F10" => Keys.F10, _ => null };
+        if (key == null) return;
+
+        uint mods = Native.MOD_CONTROL | Native.MOD_SHIFT | Native.MOD_NOREPEAT;
+        if (!Native.RegisterHotKey(_hotkeyWindow.Handle, HK_REGIONS, mods, (uint)key.Value))
+            Logger.Write($"Kısayol kaydedilemedi: Ctrl+Shift+{code}");
     }
 
     private IntPtr HotkeyHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -581,6 +726,7 @@ internal sealed class AppController : IDisposable
             case HK_FILTER: CycleFilter(); break;
             case HK_SNIP: TriggerSnip(); break;
             case HK_CLEAR_PINS: ClearPins(); break;
+            case HK_REGIONS: ShowRegionEditor(); break;
         }
         return IntPtr.Zero;
     }
@@ -627,7 +773,7 @@ internal sealed class AppController : IDisposable
     private void UpdateTrayText()
     {
         if (_tray == null) return;
-        var t = "Canlı Çevirici – " + StatusText();
+        var t = "MyLang – " + StatusText();
         _tray.Text = t.Length > 63 ? t[..63] : t;
     }
 
@@ -653,7 +799,7 @@ internal sealed class AppController : IDisposable
     {
         try
         {
-            using var s = typeof(Program).Assembly.GetManifestResourceStream("CanliCevirici.app.ico");
+            using var s = typeof(Program).Assembly.GetManifestResourceStream("MyLang.app.ico");
             if (s != null) return new Icon(s, SystemInformation.SmallIconSize);
         }
         catch (Exception ex) { Logger.Write("Simge yüklenemedi: " + ex.Message); }
@@ -690,7 +836,7 @@ internal sealed class AppController : IDisposable
         _mouseHook = null;
         if (_hotkeyWindow != null)
         {
-            for (int i = HK_SELECT; i <= HK_CLEAR_PINS; i++) Native.UnregisterHotKey(_hotkeyWindow.Handle, i);
+            for (int i = HK_SELECT; i <= HK_REGIONS; i++) Native.UnregisterHotKey(_hotkeyWindow.Handle, i);
             _hotkeyWindow.Dispose();
             _hotkeyWindow = null;
         }

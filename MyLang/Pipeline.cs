@@ -9,7 +9,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace CanliCevirici;
+namespace MyLang;
 
 /// <summary>
 /// Boru hattı: yakala → piksel değişti mi? → OCR → gürültü/benzerlik/sabitlenme → önbellek → çeviri → overlay.

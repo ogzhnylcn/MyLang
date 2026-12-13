@@ -5,7 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
-namespace CanliCevirici;
+namespace MyLang;
 
 /// <summary>Her zaman üstte, odak çalmayan, tıklamaları oyuna geçiren altyazı penceresi.</summary>
 internal sealed class OverlayWindow : Window
@@ -34,7 +34,7 @@ internal sealed class OverlayWindow : Window
         ShowActivated = false;
         Focusable = false;
         ResizeMode = ResizeMode.NoResize;
-        Title = "CanliCevirici Overlay";
+        Title = "MyLang Overlay";
         Left = -10000; Top = -10000; Width = 10; Height = 10;
 
         _text = new TextBlock

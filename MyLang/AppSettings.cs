@@ -5,7 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace CanliCevirici;
+namespace MyLang;
 
 public sealed class RegionRect
 {
@@ -85,6 +85,9 @@ public sealed class AppSettings
 
     /// <summary>Anlık kutu çiz-çevir için fare yan tuşu (None, Back=arka/geri, Forward=ön/ileri).</summary>
     public SnipMouseButton SnipMouseButton { get; set; } = SnipMouseButton.Forward;
+
+    /// <summary>Tüm işaretli alanları gösterme kısayolu (boş = kapalı, "F8", "F9", "F10").</summary>
+    public string RegionsOverlayHotkey { get; set; } = "F8";
 
     /// <summary>Aktif oyun profilinin adı.</summary>
     public string ActiveProfile { get; set; } = "Varsayılan";
@@ -195,10 +198,34 @@ public sealed class AppSettings
     // ---------------------------------------------------------------
 
     public static string Directory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MyLang");
+
+    public static string LegacyDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CanliCevirici");
 
     public static string FilePath => Path.Combine(Directory, "settings.json");
     public static string CacheFilePath => Path.Combine(Directory, "cache.json");
+
+    /// <summary>Eski CanliCevirici klasöründeki ayar ve önbelleği ilk geçişte MyLang'a kopyalar.</summary>
+    public static void MigrateLegacyDataIfNeeded()
+    {
+        try
+        {
+            if (File.Exists(FilePath) || !System.IO.Directory.Exists(LegacyDirectory)) return;
+            System.IO.Directory.CreateDirectory(Directory);
+            foreach (var name in new[] { "settings.json", "cache.json" })
+            {
+                string src = Path.Combine(LegacyDirectory, name);
+                string dst = Path.Combine(Directory, name);
+                if (File.Exists(src) && !File.Exists(dst))
+                    File.Copy(src, dst, overwrite: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Write("Eski veriler taşınamadı: " + ex.Message);
+        }
+    }
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -210,6 +237,7 @@ public sealed class AppSettings
 
     public static AppSettings Load()
     {
+        MigrateLegacyDataIfNeeded();
         AppSettings? loaded = null;
         try
         {

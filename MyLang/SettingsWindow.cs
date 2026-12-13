@@ -9,7 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Windows.Media.Ocr;
 
-namespace CanliCevirici;
+namespace MyLang;
 
 /// <summary>Koyu temalı ayarlar ve oyun profilleri arayüzü.</summary>
 internal sealed class SettingsWindow : Window
@@ -49,6 +49,7 @@ internal sealed class SettingsWindow : Window
     private readonly Button _renameBtn;
     private readonly Button _deleteBtn;
     private readonly TextBlock _regionInfo;
+    private readonly Button _showRegionsBtn;
     private readonly StackPanel _pinnedListPanel;
     private readonly Button _clearPinsBtn;
     private readonly TextBox _processBox;
@@ -83,6 +84,11 @@ internal sealed class SettingsWindow : Window
 
     // Sekme 3: Kısayollar & Fare
     private readonly Button[] _mouseBtns = new Button[3];
+    private readonly Button[] _regionsHkBtns = new Button[4];
+
+    // Alt güncelleme çubuğu
+    private readonly TextBlock _updateStatus;
+    private readonly Button _updateBtn;
 
     private static readonly (string code, string label)[] SourceLangs =
     [
@@ -101,7 +107,7 @@ internal sealed class SettingsWindow : Window
         _translator = translator;
         _pipeline = pipeline;
 
-        Title = "Canlı Çevirici — Ayarlar";
+        Title = "MyLang — Ayarlar";
         Width = 780;
         Height = 610;
         MinWidth = 700;
@@ -139,7 +145,7 @@ internal sealed class SettingsWindow : Window
         }
         _activeBadge = new TextBlock { Foreground = BorderAccent, FontSize = 11.5 };
         var titleStack = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        titleStack.Children.Add(new TextBlock { Text = "Canlı Çevirici", Foreground = TextPrimary, FontSize = 15, FontWeight = FontWeights.SemiBold });
+        titleStack.Children.Add(new TextBlock { Text = "MyLang", Foreground = TextPrimary, FontSize = 15, FontWeight = FontWeights.SemiBold });
         titleStack.Children.Add(_activeBadge);
 
         var brand = new StackPanel { Orientation = Orientation.Horizontal };
@@ -235,6 +241,11 @@ internal sealed class SettingsWindow : Window
 
         // Kart 1: Altyazı & Sabit Kutular
         var regionsContent = new StackPanel();
+        _showRegionsBtn = MakeButton("Tüm İşaretli Alanları Göster", (_, _) => OpenRegionEditorFromSettings(), accent: true, padX: 14, padY: 7);
+        _showRegionsBtn.FontWeight = FontWeights.SemiBold;
+        _showRegionsBtn.Margin = new Thickness(0, 0, 0, 12);
+        regionsContent.Children.Add(_showRegionsBtn);
+
         _regionInfo = new TextBlock { Foreground = TextMuted, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
         var selectRegionBtn = MakeButton("Alanı Seç (F1)", (_, _) => PickSubtitleRegion(), accent: true);
         var clearRegionBtn = MakeButton("Temizle", (_, _) =>
@@ -549,6 +560,33 @@ internal sealed class SettingsWindow : Window
         mouseContent.Children.Add(mouseRow);
         tab3Stack.Children.Add(Card("ANLIK KUTU ÇEVİRİ FARE TUŞU", mouseContent));
 
+        var regHkContent = new StackPanel();
+        regHkContent.Children.Add(MutedNote("Oyun içindeyken tüm altyazı ve sabit kutuları ekranda gösterip sürükleyerek düzenlemek veya silmek için isteğe bağlı kısayol."));
+        var regHkRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        (string code, string label)[] regHkOpts =
+        [
+            ("", "Kapalı (sadece arayüzden)"),
+            ("F8", "Ctrl + Shift + F8"),
+            ("F9", "Ctrl + Shift + F9"),
+            ("F10", "Ctrl + Shift + F10"),
+        ];
+        for (int i = 0; i < 4; i++)
+        {
+            string code = regHkOpts[i].code;
+            var b = MakeButton(regHkOpts[i].label, (_, _) =>
+            {
+                _s.RegionsOverlayHotkey = code;
+                _s.Save();
+                _ctrl.UpdateRegionsHotkey();
+                RefreshView();
+            });
+            b.Margin = new Thickness(0, 0, 8, 4);
+            _regionsHkBtns[i] = b;
+            regHkRow.Children.Add(b);
+        }
+        regHkContent.Children.Add(regHkRow);
+        tab3Stack.Children.Add(Card("TÜM İŞARETLİ ALANLARI GÖSTER KISAYOLU (İSTEĞE BAĞLI)", regHkContent, topMargin: 12));
+
         var keysContent = new StackPanel();
         (string key, string desc)[] shortcuts =
         [
@@ -595,9 +633,39 @@ internal sealed class SettingsWindow : Window
         var contentHost = new Grid();
         foreach (var p in _tabPanels) contentHost.Children.Add(p);
 
+        // --- Alt durum ve güncelleme çubuğu ---
+        _updateStatus = new TextBlock
+        {
+            Text = $"MyLang {Updater.CurrentVersionText}",
+            Foreground = TextMuted,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var githubBtn = MakeButton("GitHub", (_, _) => OpenUrl(Updater.RepoUrl + "/releases"), padX: 10, padY: 4);
+        _updateBtn = MakeButton("Güncellemeleri Kontrol Et", (_, _) => OnUpdateButtonClick(), padX: 12, padY: 4);
+        _updateBtn.Margin = new Thickness(8, 0, 0, 0);
+
+        var footerDock = new DockPanel();
+        DockPanel.SetDock(_updateBtn, Dock.Right);
+        DockPanel.SetDock(githubBtn, Dock.Right);
+        footerDock.Children.Add(_updateBtn);
+        footerDock.Children.Add(githubBtn);
+        footerDock.Children.Add(_updateStatus);
+
+        var footer = new Border
+        {
+            Background = BgHeader,
+            BorderBrush = BorderSubtle,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(16, 8, 16, 8),
+            Child = footerDock,
+        };
+
         var root = new DockPanel();
         DockPanel.SetDock(header, Dock.Top);
+        DockPanel.SetDock(footer, Dock.Bottom);
         root.Children.Add(header);
+        root.Children.Add(footer);
         root.Children.Add(contentHost);
         Content = root;
 
@@ -663,6 +731,8 @@ internal sealed class SettingsWindow : Window
             _renameBtn.IsEnabled = _s.Profiles.Count > 0;
 
             // Altyazı alanı
+            string hkLabel = string.IsNullOrWhiteSpace(_s.RegionsOverlayHotkey) ? "" : $" (Ctrl+Shift+{_s.RegionsOverlayHotkey})";
+            _showRegionsBtn.Content = "Tüm İşaretli Alanları Ekranda Göster" + hkLabel;
             _regionInfo.Text = active.Region != null && !active.Region.IsEmpty
                 ? $"{active.Region.Width} × {active.Region.Height} px   (X: {active.Region.X}, Y: {active.Region.Y})"
                 : "Henüz seçilmedi — oyun açıkken 'Alanı Seç'e bas.";
@@ -769,12 +839,89 @@ internal sealed class SettingsWindow : Window
             _cooldownValue.Text = $"{coolMins:0} dk";
             _cacheInfo.Text = $"Önbellekte {_pipeline.CacheCount} çeviri kayıtlı (kalıcı).";
 
-            // Sekme 3: Fare
+            // Sekme 3: Fare & alanlar kısayolu
             SetPillSelected(_mouseBtns[0], _s.SnipMouseButton == SnipMouseButton.Forward);
             SetPillSelected(_mouseBtns[1], _s.SnipMouseButton == SnipMouseButton.Back);
             SetPillSelected(_mouseBtns[2], _s.SnipMouseButton == SnipMouseButton.None);
+
+            string rhk = (_s.RegionsOverlayHotkey ?? "").Trim().ToUpperInvariant();
+            SetPillSelected(_regionsHkBtns[0], rhk.Length == 0);
+            SetPillSelected(_regionsHkBtns[1], rhk == "F8");
+            SetPillSelected(_regionsHkBtns[2], rhk == "F9");
+            SetPillSelected(_regionsHkBtns[3], rhk == "F10");
+
+            RefreshUpdateBar();
         }
         finally { _updating = false; }
+    }
+
+    public void RefreshUpdateBar()
+    {
+        string cur = Updater.CurrentVersionText;
+        if (_ctrl.IsDownloadingUpdate)
+        {
+            _updateStatus.Text = $"MyLang {cur} · Güncelleme indiriliyor... %{_ctrl.DownloadPercent}";
+            _updateStatus.Foreground = BorderAccent;
+            _updateBtn.Content = $"İndiriliyor... %{_ctrl.DownloadPercent}";
+            _updateBtn.IsEnabled = false;
+            SetPillSelected(_updateBtn, true);
+            return;
+        }
+        if (_ctrl.IsCheckingUpdate)
+        {
+            _updateStatus.Text = $"MyLang {cur} · Güncelleme kontrol ediliyor...";
+            _updateStatus.Foreground = TextMuted;
+            _updateBtn.Content = "Kontrol ediliyor...";
+            _updateBtn.IsEnabled = false;
+            SetPillSelected(_updateBtn, false);
+            return;
+        }
+
+        _updateBtn.IsEnabled = true;
+        var info = _ctrl.LastUpdateInfo;
+        if (info == null)
+        {
+            _updateStatus.Text = $"MyLang {cur}";
+            _updateStatus.Foreground = TextMuted;
+            _updateBtn.Content = "Güncellemeleri Kontrol Et";
+            SetPillSelected(_updateBtn, false);
+        }
+        else if (!string.IsNullOrEmpty(info.Error))
+        {
+            _updateStatus.Text = $"MyLang {cur} · Kontrol edilemedi ({info.Error})";
+            _updateStatus.Foreground = TextWarn;
+            _updateBtn.Content = "Tekrar Kontrol Et";
+            SetPillSelected(_updateBtn, false);
+        }
+        else if (info.HasUpdate)
+        {
+            _updateStatus.Text = $"MyLang {cur} · Yeni sürüm hazır: {info.LatestVersionText}!";
+            _updateStatus.Foreground = BorderAccent;
+            _updateBtn.Content = $"İndir ve Güncelle ({info.LatestVersionText})";
+            SetPillSelected(_updateBtn, true);
+        }
+        else
+        {
+            _updateStatus.Text = $"MyLang {cur} · Güncel ✓";
+            _updateStatus.Foreground = TextMuted;
+            _updateBtn.Content = "Güncellemeleri Kontrol Et";
+            SetPillSelected(_updateBtn, false);
+        }
+    }
+
+    private void OnUpdateButtonClick()
+    {
+        var info = _ctrl.LastUpdateInfo;
+        if (info is { HasUpdate: true })
+            _ = _ctrl.InstallUpdateAsync();
+        else
+            _ = _ctrl.CheckForUpdatesAsync(silent: false);
+    }
+
+    private static void OpenUrl(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch { }
     }
 
     private void RebuildOcrLangs()
@@ -850,7 +997,7 @@ internal sealed class SettingsWindow : Window
         var active = _s.GetActiveProfile();
         if (_s.Profiles.Any(x => x != active && x.Name.Equals(newName, StringComparison.OrdinalIgnoreCase)))
         {
-            MessageBox.Show(this, $"'{newName}' adında bir profil zaten var.", "Canlı Çevirici", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, $"'{newName}' adında bir profil zaten var.", "MyLang", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         active.Name = newName;
@@ -898,6 +1045,18 @@ internal sealed class SettingsWindow : Window
         }
     }
 
+    private void OpenRegionEditorFromSettings()
+    {
+        Hide();
+        try { _ctrl.ShowRegionEditor(); }
+        finally
+        {
+            Show();
+            Activate();
+            RefreshView();
+        }
+    }
+
     private void SaveProcessName()
     {
         if (_updating) return;
@@ -923,7 +1082,7 @@ internal sealed class SettingsWindow : Window
                 catch { return (name: "", title: ""); }
             })
             .Where(x => x.name.Length > 0
-                        && !x.name.Equals("CanliCevirici", StringComparison.OrdinalIgnoreCase)
+                        && !x.name.Equals("MyLang", StringComparison.OrdinalIgnoreCase)
                         && !x.name.Equals("explorer", StringComparison.OrdinalIgnoreCase)
                         && !x.name.Equals("TextInputHost", StringComparison.OrdinalIgnoreCase))
             .GroupBy(x => x.name, StringComparer.OrdinalIgnoreCase)
@@ -978,7 +1137,7 @@ internal sealed class SettingsWindow : Window
     {
         try
         {
-            using var s = typeof(SettingsWindow).Assembly.GetManifestResourceStream("CanliCevirici.app.png");
+            using var s = typeof(SettingsWindow).Assembly.GetManifestResourceStream("MyLang.app.png");
             if (s == null) return null;
             var bmp = new BitmapImage();
             bmp.BeginInit();

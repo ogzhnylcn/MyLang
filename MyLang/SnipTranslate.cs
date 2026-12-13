@@ -11,7 +11,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
-namespace CanliCevirici;
+namespace MyLang;
 
 /// <summary>Farenin atanmış yan tuşunu (Geri / İleri) oyun veya tarayıcıya geçirmeden yakalar.</summary>
 internal sealed class MouseSideButtonHook : IDisposable

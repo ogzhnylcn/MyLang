@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
 
-namespace CanliCevirici;
+namespace MyLang;
 
 /// <summary>Bir kare: OCR'a hazır BGRA piksel verisi + değişim kontrolü için küçük imza.</summary>
 internal sealed class Frame

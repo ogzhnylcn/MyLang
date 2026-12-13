@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace CanliCevirici;
+namespace MyLang;
 
 internal static class Native
 {

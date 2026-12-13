@@ -6,7 +6,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
-namespace CanliCevirici;
+namespace MyLang;
 
 /// <summary>Tüm ekranı karartır; kullanıcı fareyle altyazı alanını çizer.</summary>
 internal sealed class RegionSelectorWindow : Window

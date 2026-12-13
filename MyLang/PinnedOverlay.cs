@@ -11,7 +11,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
-namespace CanliCevirici;
+namespace MyLang;
 
 /// <summary>
 /// Sabitlenmiş bir ekran kutusunun tıklamaları oyuna geçiren çeviri katmanı.
@@ -43,7 +43,7 @@ internal sealed class PinnedOverlayWindow : Window
         Focusable = false;
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.WidthAndHeight;
-        Title = "CanliCevirici Sabit Kutu";
+        Title = "MyLang Sabit Kutu";
 
         _text = new TextBlock
         {

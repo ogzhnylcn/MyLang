@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace CanliCevirici;
+namespace MyLang;
 
 internal interface ITranslator
 {

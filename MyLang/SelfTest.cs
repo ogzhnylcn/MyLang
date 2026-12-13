@@ -8,9 +8,9 @@ using System.IO;
 using System.Text;
 using System.Threading;
 
-namespace CanliCevirici;
+namespace MyLang;
 
-/// <summary>"CanliCevirici.exe --selftest çıktı.txt": OCR, filtre ve çeviri motorlarını dener.</summary>
+/// <summary>"MyLang.exe --selftest çıktı.txt": OCR, filtre ve çeviri motorlarını dener.</summary>
 internal static class SelfTest
 {
     public static int Run(string outFile)
@@ -121,6 +121,13 @@ internal static class SelfTest
                           && rdr2.Region?.X == 200 && rdr2.FontSize == 24 && rdr2.PinnedRegions.Count == 0;
             if (!profOk) fails++;
             W($"Oyun profilleri testi: {(profOk ? "OK" : "HATA")}");
+
+            // Sürüm karşılaştırma testi
+            var v1 = Updater.ParseVersion("v1.0.0");
+            var v2 = Updater.ParseVersion("v1.1.0");
+            bool verOk = v1 != null && v2 != null && v2 > v1 && Updater.CurrentVersion == v1;
+            if (!verOk) fails++;
+            W($"Güncelleme sürüm testi ({Updater.CurrentVersionText}): {(verOk ? "OK" : "HATA")}");
 
             var settings = new AppSettings();
             var ts = new TranslationService(settings);
