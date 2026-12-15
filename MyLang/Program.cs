@@ -90,7 +90,10 @@ internal sealed class AppController : IDisposable
         {
             if ((DateTime.Now - _lastErrorToast).TotalSeconds < 10) return;
             _lastErrorToast = DateTime.Now;
-            _overlay.Toast("Çeviri hatası – internet bağlantısını kontrol et");
+            bool isLimit = msg.Contains("429") || msg.Contains("403") || msg.Contains("hız sınırı");
+            _overlay.Toast(isLimit
+                ? "Çeviri motorları geçici hız sınırında – birazdan tekrar dener"
+                : "Çeviri hatası – internet bağlantısını kontrol et");
         });
         _translator.Notice += msg => _app.Dispatcher.BeginInvoke(() =>
         {
@@ -532,7 +535,12 @@ internal sealed class AppController : IDisposable
         {
             Logger.Write("Anlık çeviri hatası: " + ex.Message);
             if (!ct.IsCancellationRequested && _snipPopup == popup)
-                popup.SetResult("Çeviri hatası – internet bağlantısını kontrol et.", "", canCopy: false);
+            {
+                bool isLimit = ex.Message.Contains("429") || ex.Message.Contains("403") || ex.Message.Contains("hız sınırı");
+                popup.SetResult(isLimit
+                    ? "Çeviri motorları geçici hız sınırında (429/403). Birkaç dakika sonra tekrar dene."
+                    : "Çeviri hatası – internet bağlantısını kontrol et.", "", canCopy: false);
+            }
         }
     }
 

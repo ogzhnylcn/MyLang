@@ -149,6 +149,73 @@ internal sealed class BingTranslator : ITranslator
     }
 }
 
+/// <summary>MyMemory resmi ücretsiz çeviri API'si (anahtar gerekmez, Google 429'a düşerse güvenilir yedek).</summary>
+internal sealed class MyMemoryTranslator : ITranslator
+{
+    private readonly Func<string> _ocrLanguage;
+    public MyMemoryTranslator(Func<string> ocrLanguage) => _ocrLanguage = ocrLanguage;
+
+    public string Name => "MyMemory";
+    public bool IsAvailable => true;
+
+    public async Task<string> TranslateAsync(string text, string from, string to, CancellationToken ct)
+    {
+        string src = from == "auto" ? PrimaryLang(_ocrLanguage()) : PrimaryLang(from);
+        string dst = PrimaryLang(to);
+        if (src.Equals(dst, StringComparison.OrdinalIgnoreCase)) src = "en";
+
+        // MyMemory tek sorguda ~500 bayt kabul eder; uzunsa satır satır çevir.
+        if (Encoding.UTF8.GetByteCount(text) <= 460)
+            return await TranslateChunkAsync(text, src, dst, ct);
+
+        var lines = text.Split('\n');
+        var outLines = new List<string>(lines.Length);
+        foreach (var line in lines)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0) continue;
+            if (Encoding.UTF8.GetByteCount(trimmed) <= 460)
+                outLines.Add(await TranslateChunkAsync(trimmed, src, dst, ct));
+            else
+                outLines.Add(await TranslateChunkAsync(trimmed[..Math.Min(trimmed.Length, 300)], src, dst, ct));
+        }
+        return string.Join("\n", outLines);
+    }
+
+    private static async Task<string> TranslateChunkAsync(string chunk, string src, string dst, CancellationToken ct)
+    {
+        string url = $"https://api.mymemory.translated.net/get?q={Uri.EscapeDataString(chunk)}&langpair={Uri.EscapeDataString(src)}|{Uri.EscapeDataString(dst)}";
+        using var resp = await Http.Client.GetAsync(url, ct);
+        resp.EnsureSuccessStatusCode();
+        await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        var root = doc.RootElement;
+
+        if (root.TryGetProperty("responseStatus", out var st))
+        {
+            int code = st.ValueKind == JsonValueKind.Number ? st.GetInt32()
+                : int.TryParse(st.GetString(), out var parsed) ? parsed : 200;
+            if (code == 429) throw new HttpRequestException("MyMemory günlük limit (429)", null, HttpStatusCode.TooManyRequests);
+            if (code != 200) throw new HttpRequestException($"MyMemory hata ({code})");
+        }
+
+        string tr = root.GetProperty("responseData").GetProperty("translatedText").GetString()?.Trim() ?? "";
+        if (tr.StartsWith("MYMEMORY WARNING", StringComparison.OrdinalIgnoreCase))
+            throw new HttpRequestException("MyMemory günlük limit (429)", null, HttpStatusCode.TooManyRequests);
+
+        return WebUtility.HtmlDecode(tr);
+    }
+
+    private static string PrimaryLang(string tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag)) return "en";
+        int dash = tag.IndexOf('-');
+        return (dash > 0 ? tag[..dash] : tag).Trim().ToLowerInvariant();
+    }
+
+    public Task WarmUpAsync() => Task.CompletedTask;
+}
+
 /// <summary>DeepL API Free/Pro (isteğe bağlı, anahtar gerekir).</summary>
 internal sealed class DeepLTranslator : ITranslator
 {
@@ -179,19 +246,26 @@ internal sealed class DeepLTranslator : ITranslator
     public Task WarmUpAsync() => Task.CompletedTask; // kotayı harcamamak için ısınma yok
 }
 
-/// <summary>Seçili motoru dener; hata olursa sıradaki ücretsiz motora geçer. 429 alan motoru dinlendirir.</summary>
+/// <summary>Seçili motoru dener; hata olursa sıradaki ücretsiz motora geçer. 429/403 alan motoru dinlendirir.</summary>
 internal sealed class TranslationService
 {
     private readonly AppSettings _settings;
     private readonly ITranslator[] _all;
     private readonly ConcurrentDictionary<string, DateTime> _cooldownUntil = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, int> _strikes = new(StringComparer.OrdinalIgnoreCase);
 
     public event Action<string>? Notice;
 
     public TranslationService(AppSettings settings)
     {
         _settings = settings;
-        _all = new ITranslator[] { new GoogleTranslator(), new BingTranslator(), new DeepLTranslator(() => _settings.DeepLApiKey) };
+        _all = new ITranslator[]
+        {
+            new GoogleTranslator(),
+            new MyMemoryTranslator(() => _settings.OcrLanguage),
+            new BingTranslator(),
+            new DeepLTranslator(() => _settings.DeepLApiKey),
+        };
     }
 
     public IReadOnlyList<ITranslator> Engines => _all;
@@ -210,25 +284,39 @@ internal sealed class TranslationService
 
     public bool IsCoolingDown(string name) => GetCooldownRemaining(name) > TimeSpan.Zero;
 
-    public void ClearCooldown(string name) => _cooldownUntil.TryRemove(name, out _);
-
-    public void MarkRateLimited(string name)
+    public void ClearCooldown(string name)
     {
-        int sec = Math.Clamp(_settings.RateLimitCooldownSeconds, 30, 3600);
+        _cooldownUntil.TryRemove(name, out _);
+        _strikes.TryRemove(name, out _);
+    }
+
+    public void MarkRateLimited(string name, string reason = "429")
+    {
+        int strikes = _strikes.AddOrUpdate(name, 1, (_, c) => Math.Min(c + 1, 3));
+        int baseSec = Math.Clamp(_settings.RateLimitCooldownSeconds, 30, 3600);
+        int sec = Math.Min(baseSec * strikes, 15 * 60);
         bool wasCooling = IsCoolingDown(name);
         _cooldownUntil[name] = DateTime.UtcNow.AddSeconds(sec);
         if (!wasCooling)
         {
             string mins = sec >= 60 ? $"{Math.Ceiling(sec / 60.0):0} dk" : $"{sec} sn";
-            Logger.Write($"{name} 429 hız sınırına takıldı; {mins} dinlendiriliyor.");
-            Notice?.Invoke($"{name} hız sınırı (429) – {mins} yedek motor kullanılacak");
+            Logger.Write($"{name} erişim/hız sınırına takıldı ({reason}); {mins} dinlendiriliyor.");
+            if (name.Equals(_settings.Engine, StringComparison.OrdinalIgnoreCase))
+                Notice?.Invoke($"{name} hız sınırı ({reason}) – {mins} yedek motor kullanılacak");
         }
     }
 
-    private static bool IsRateLimit(Exception ex)
+    private static bool IsRateOrBlock(Exception ex, out string code)
     {
-        if (ex is HttpRequestException hre && hre.StatusCode == HttpStatusCode.TooManyRequests) return true;
-        return ex.Message.Contains("429", StringComparison.Ordinal);
+        if (ex is HttpRequestException hre)
+        {
+            if (hre.StatusCode == HttpStatusCode.TooManyRequests) { code = "429"; return true; }
+            if (hre.StatusCode == HttpStatusCode.Forbidden) { code = "403"; return true; }
+        }
+        if (ex.Message.Contains("429", StringComparison.Ordinal)) { code = "429"; return true; }
+        if (ex.Message.Contains("(403)", StringComparison.Ordinal)) { code = "403"; return true; }
+        code = "";
+        return false;
     }
 
     private IEnumerable<ITranslator> Order()
@@ -249,25 +337,37 @@ internal sealed class TranslationService
     public async Task<(string text, string engine)> TranslateAsync(string text, CancellationToken ct)
     {
         Exception? last = null;
+        bool sawLimit = false;
         foreach (var t in Order())
         {
             try
             {
                 var r = await t.TranslateAsync(text, _settings.SourceLanguage, _settings.TargetLanguage, ct);
-                if (!string.IsNullOrWhiteSpace(r)) return (r, t.Name);
+                if (!string.IsNullOrWhiteSpace(r))
+                {
+                    _strikes.TryRemove(t.Name, out _);
+                    return (r, t.Name);
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
                 last = ex;
-                if (IsRateLimit(ex)) MarkRateLimited(t.Name);
-                else Logger.Write($"{t.Name} hatası: {ex.Message}");
+                if (IsRateOrBlock(ex, out var code))
+                {
+                    sawLimit = true;
+                    MarkRateLimited(t.Name, code);
+                }
+                else
+                {
+                    Logger.Write($"{t.Name} hatası: {ex.Message}");
+                }
             }
         }
-        throw new Exception("Hiçbir çeviri motoru yanıt vermedi", last);
+        throw new Exception(sawLimit ? "Çeviri motorları geçici hız sınırında (429/403)" : "Hiçbir çeviri motoru yanıt vermedi", last);
     }
 
-    public Task WarmUpAsync() => Task.WhenAll(_all.Where(t => t.IsAvailable && t is not DeepLTranslator).Select(async t =>
+    public Task WarmUpAsync() => Task.WhenAll(_all.Where(t => t.IsAvailable && t is GoogleTranslator).Select(async t =>
     {
         try
         {
@@ -275,7 +375,7 @@ internal sealed class TranslationService
         }
         catch (Exception ex)
         {
-            if (IsRateLimit(ex)) MarkRateLimited(t.Name);
+            if (IsRateOrBlock(ex, out var code)) MarkRateLimited(t.Name, code);
         }
     }));
 }

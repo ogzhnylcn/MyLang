@@ -190,6 +190,7 @@ internal sealed class ScreenCapturer : IDisposable
 internal sealed class OcrService
 {
     private readonly OcrEngine _engine;
+    private readonly System.Threading.SemaphoreSlim _lock = new(1, 1);
 
     public string LanguageTag => _engine.RecognizerLanguage.LanguageTag;
     public static int MaxDimension => (int)OcrEngine.MaxImageDimension;
@@ -234,9 +235,15 @@ internal sealed class OcrService
 
     public async Task<string> RecognizeAsync(Frame f)
     {
-        using var bmp = SoftwareBitmap.CreateCopyFromBuffer(
-            f.Pixels.AsBuffer(), BitmapPixelFormat.Bgra8, f.Width, f.Height, BitmapAlphaMode.Premultiplied);
-        var result = await _engine.RecognizeAsync(bmp);
+        OcrResult result;
+        await _lock.WaitAsync();
+        try
+        {
+            using var bmp = SoftwareBitmap.CreateCopyFromBuffer(
+                f.Pixels.AsBuffer(), BitmapPixelFormat.Bgra8, f.Width, f.Height, BitmapAlphaMode.Premultiplied);
+            result = await _engine.RecognizeAsync(bmp);
+        }
+        finally { _lock.Release(); }
 
         // Altyazının satırlarını tek cümle olarak birleştir.
         var sb = new StringBuilder();
@@ -258,9 +265,15 @@ internal sealed class OcrService
     /// <summary>Çok satırlı kutu / menü / mektup okuma: paragraf boşluklarını korur, sarılmış satırları birleştirir.</summary>
     public async Task<string> RecognizeParagraphsAsync(Frame f)
     {
-        using var bmp = SoftwareBitmap.CreateCopyFromBuffer(
-            f.Pixels.AsBuffer(), BitmapPixelFormat.Bgra8, f.Width, f.Height, BitmapAlphaMode.Premultiplied);
-        var result = await _engine.RecognizeAsync(bmp);
+        OcrResult result;
+        await _lock.WaitAsync();
+        try
+        {
+            using var bmp = SoftwareBitmap.CreateCopyFromBuffer(
+                f.Pixels.AsBuffer(), BitmapPixelFormat.Bgra8, f.Width, f.Height, BitmapAlphaMode.Premultiplied);
+            result = await _engine.RecognizeAsync(bmp);
+        }
+        finally { _lock.Release(); }
 
         var items = new System.Collections.Generic.List<(double x, double minY, double maxY, double cy, double h, string text)>();
         foreach (var line in result.Lines)

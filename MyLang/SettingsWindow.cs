@@ -65,7 +65,7 @@ internal sealed class SettingsWindow : Window
     private readonly CheckBox _statsCheck;
 
     // Sekme 2: Çeviri & Hız
-    private readonly Button[] _engineBtns = new Button[3];
+    private readonly Button[] _engineBtns = new Button[4];
     private readonly Border _cooldownBanner;
     private readonly TextBlock _cooldownText;
     private readonly TextBox _deepLBox;
@@ -417,10 +417,11 @@ internal sealed class SettingsWindow : Window
         (string id, string label)[] engines =
         [
             ("Google", "Google (Ücretsiz, Hızlı)"),
-            ("Bing", "Bing (Ücretsiz, Yedek)"),
+            ("MyMemory", "MyMemory (Ücretsiz, Yedek)"),
+            ("Bing", "Bing (Yedek)"),
             ("DeepL", "DeepL (API Anahtarı ile)"),
         ];
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
         {
             string id = engines[i].id;
             var b = MakeButton(engines[i].label, (_, _) =>
@@ -438,6 +439,7 @@ internal sealed class SettingsWindow : Window
         var resetCoolBtn = MakeButton("Soğumayı Sıfırla", (_, _) =>
         {
             _translator.ClearCooldown("Google");
+            _translator.ClearCooldown("MyMemory");
             _translator.ClearCooldown("Bing");
             _ctrl.NotifySettingsChanged(resetPipeline: true);
             RefreshView();
@@ -799,8 +801,9 @@ internal sealed class SettingsWindow : Window
 
             // Sekme 2: Motor & diller
             SetPillSelected(_engineBtns[0], _s.Engine.Equals("Google", StringComparison.OrdinalIgnoreCase));
-            SetPillSelected(_engineBtns[1], _s.Engine.Equals("Bing", StringComparison.OrdinalIgnoreCase));
-            SetPillSelected(_engineBtns[2], _s.Engine.Equals("DeepL", StringComparison.OrdinalIgnoreCase));
+            SetPillSelected(_engineBtns[1], _s.Engine.Equals("MyMemory", StringComparison.OrdinalIgnoreCase));
+            SetPillSelected(_engineBtns[2], _s.Engine.Equals("Bing", StringComparison.OrdinalIgnoreCase));
+            SetPillSelected(_engineBtns[3], _s.Engine.Equals("DeepL", StringComparison.OrdinalIgnoreCase));
 
             var coolRem = _translator.GetCooldownRemaining(_s.Engine);
             if (coolRem > TimeSpan.Zero)

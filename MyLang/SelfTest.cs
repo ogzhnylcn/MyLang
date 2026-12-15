@@ -125,7 +125,7 @@ internal static class SelfTest
             // Sürüm karşılaştırma testi
             var v1 = Updater.ParseVersion("v1.0.0");
             var v2 = Updater.ParseVersion("v1.1.0");
-            bool verOk = v1 != null && v2 != null && v2 > v1 && Updater.CurrentVersion == v1;
+            bool verOk = v1 != null && v2 != null && v2 > v1 && Updater.CurrentVersion >= v1;
             if (!verOk) fails++;
             W($"Güncelleme sürüm testi ({Updater.CurrentVersionText}): {(verOk ? "OK" : "HATA")}");
 

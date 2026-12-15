@@ -185,6 +185,7 @@ internal sealed class PinnedRegion : IDisposable
     private string? _candidate;
     private int _emptyCount;
     private bool _shown = true;
+    private DateTime _errorBackoffUntil = DateTime.MinValue;
 
     public volatile bool Paused;
     public RegionRect Region => _region;
@@ -256,11 +257,15 @@ internal sealed class PinnedRegion : IDisposable
         {
             try
             {
-                if (!Paused && _pipeline.Ocr != null)
+                if (!Paused && _pipeline.Ocr != null && DateTime.UtcNow >= _errorBackoffUntil)
                     await TickAsync(ct);
             }
             catch (OperationCanceledException) { break; }
-            catch (Exception ex) { Logger.Write("Sabit kutu izleme hatası: " + ex.Message); }
+            catch (Exception ex)
+            {
+                Logger.Write("Sabit kutu izleme hatası: " + ex.Message);
+                _errorBackoffUntil = DateTime.UtcNow.AddSeconds(6);
+            }
 
             try { await Task.Delay(1000, ct); } catch (OperationCanceledException) { break; }
         }
